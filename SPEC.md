@@ -36,7 +36,7 @@
 
 ### 0.1 Design Goals
 
-1. **Decentralization**: No single point of failure; 7-of-10 threshold signature scheme
+1. **Decentralization**: No single point of failure; 7-of-10 threshold multisig (individual ECDSA signatures, not cryptographic TSS/MPC)
 2. **Security**: Economic security through staking, slashing, and challenge mechanisms
 3. **Speed**: Sub-5-minute transfers for small amounts (Tier 1/2)
 4. **Verifiability**: All state transitions independently verifiable on-chain
@@ -49,16 +49,25 @@
 3. **Unlimited throughput**: Deliberate caps for risk management
 4. **Multi-chain support**: Initial version supports only Ethereum ↔ Stellar
 5. **Arbitrary message passing**: Only token transfers, not general cross-chain calls
-6. **Arbitrary ERC-20 support (v1)**: v1 supports only whitelisted stablecoins (USDC, USDT, DAI) where 1 token ≈ $1 USD. This simplifies tier limits without requiring price oracles. Future versions may add oracle support for other tokens.
-7. **Price oracles**: No on-chain price feeds in v1; USD-denominated limits apply only to stablecoins
+6. **Arbitrary ERC-20 support (v1)**: v1 supports only whitelisted Ethereum-native stablecoins (USDC, USDT, DAI) where 1 token ≈ $1 USD. On the Stellar side, the bridge mints wrapped representations (wUSDC, wUSDT, wDAI) — these are **distinct from any native Stellar-issued tokens** (e.g., Circle's native Stellar USDC). This simplifies tier limits without requiring price oracles. Future versions may add oracle support for other tokens.
+7. **Price oracles**: No on-chain price feeds in v1; USD-denominated limits apply only to whitelisted Ethereum ERC-20 stablecoins
 
 **CRITICAL DISCLAIMER:**
 
-The bridge does **NOT** guarantee price stability, redemption value, or liquidity of any token. All peg risk, issuer risk (e.g., USDC blacklisting), and market risk remain **entirely with the user**. The bridge transfers tokens as-is; it makes no representations about their value on either chain.
+The bridge does **NOT** guarantee price stability, redemption value, or liquidity of any token. All peg risk, issuer risk (e.g., USDC blacklisting), and market risk remain **entirely with the user**. The bridge transfers tokens as-is; it makes no representations about their value on either chain. Wrapped tokens on Stellar (wUSDC, wUSDT, wDAI) are backed solely by the corresponding ERC-20 tokens locked on Ethereum — they are not redeemable through native Stellar issuers (e.g., Circle).
 
 **NON-CUSTODIAL DESIGN:**
 
-The bridge never takes discretionary custody of user funds. All asset movements are strictly rule-based and governed by signed messages and on-chain logic. No single party (including validators, operators, or governance) can unilaterally move, freeze, or redirect user funds outside of the protocol rules defined in this specification.
+The bridge never takes discretionary custody of user funds. All asset movements are strictly rule-based and governed by signed messages and on-chain logic. No single party (including validators, operators, or governance) can unilaterally move, freeze, or redirect user funds outside of the protocol rules defined in this specification. However, a colluding supermajority of validators (≥7 of 10) could theoretically sign fraudulent transfers — this residual custody risk is mitigated by economic staking, slashing, and the challenge mechanism (see §1.4, §1.7 Trust Assumption #1, and §16 Security Analysis).
+
+**STELLAR TOKEN LANDSCAPE NOTE:**
+
+The Stellar network has its own native stablecoin ecosystem that is distinct from Ethereum's:
+- **USDC on Stellar** is issued natively by Circle and is redeemable 1:1 via Circle's infrastructure. It is **NOT** the same asset as the bridge's wrapped wUSDC.
+- **USDT on Stellar** was deprecated by Tether and is no longer actively issued or supported on Stellar.
+- **DAI** does not exist natively on Stellar in any form.
+
+The bridge mints **wrapped tokens** (wUSDC, wUSDT, wDAI) that represent locked ERC-20 assets on Ethereum. Users and integrators **must not confuse** bridge-minted wrapped tokens with native Stellar-issued assets. Wrapped tokens carry additional risk layers (bridge security, Ethereum smart contract risk) that native Stellar tokens do not.
 
 ---
 
@@ -68,7 +77,7 @@ The bridge never takes discretionary custody of user funds. All asset movements 
 
 The Stellar-Ethereum Bridge is a decentralized, validator-backed bridge enabling bidirectional token transfers between Ethereum and Stellar networks. The bridge uses:
 
-- **Threshold Signature Scheme (TSS)**: 7-of-10 validators must sign each transfer
+- **Threshold Multisig (7-of-10)**: 7-of-10 validators must independently sign each transfer (individual ECDSA signatures collected by relayer, NOT a cryptographic TSS/MPC scheme)
 - **Optimistic Processing**: Transfers mint immediately with challenge window
 - **Checkpoint Verification**: Periodic full proof verification for security audits
 - **Soroban Smart Contracts**: Full bridge logic on Stellar via Soroban
@@ -104,8 +113,8 @@ The Stellar-Ethereum Bridge is a decentralized, validator-backed bridge enabling
 | Latency (ETH→XLM, Tier 3) | ~15 minutes |
 | Challenge Window | 1 hour |
 | Minimum Stake per Validator | 100,000 XLM (must satisfy security formula) |
-| Daily Volume Cap | $5,000,000 |
-| Supported Tokens (v1) | USDC, USDT, DAI only |
+| Daily Volume Cap | $5,000,000 (ETH→Stellar direction only in v1) |
+| Supported Tokens (v1) | ERC-20: USDC, USDT, DAI → Stellar wrapped: wUSDC, wUSDT, wDAI |
 
 ### 1.3 Performance Characteristics
 
@@ -125,7 +134,7 @@ The Stellar-Ethereum Bridge is a decentralized, validator-backed bridge enabling
 | Soroban storage limits | O(1) bitmap design, TTL management | State bloat over years |
 | Smart contract bugs | Audits, gradual rollout, caps | Unknown vulnerabilities |
 | Liveness failure | Censorship penalties, force_relay | Temporary unavailability |
-| Stablecoin depeg | Only whitelisted stables, monitoring | Tier limits may be incorrect during depeg |
+| Stablecoin depeg | Only whitelisted stables, monitoring | Tier limits may be incorrect during depeg; wrapped tokens carry dual risk (underlying ERC-20 + bridge) |
 
 ### 1.5 Known Limitations of v1
 
@@ -133,7 +142,7 @@ The Stellar-Ethereum Bridge is a decentralized, validator-backed bridge enabling
 |------------|-------------|-------------|
 | Validator-attested beacon→execution linking | Beacon block root to execution block hash mapping relies on 2/3+ validator attestations, not cryptographic SSZ proofs | v2: Full SSZ Merkle proofs from beacon state |
 | No on-chain historical proofs | `verify_finalized_with_proof()` not supported; old transfers (>30 days) require external indexer | v2: MMR accumulator for Merkle membership |
-| Stablecoins only | v1 supports USDC/USDT/DAI with implicit 1:1 USD assumption; no price oracle | v2: Oracle integration for arbitrary ERC-20 |
+| Stablecoins only | v1 bridges Ethereum ERC-20 stablecoins (USDC/USDT/DAI) as wrapped tokens on Stellar; does not interact with native Stellar USDC | v2: Native Stellar USDC integration, oracle support for arbitrary ERC-20 |
 | Directional volume caps | Daily volume limits enforced on ETH→Stellar direction only | v2: Symmetric caps on both directions |
 | Governance-style BlockOrphaned | Block orphan detection relies on validator consensus, not trustless proof | v2: SSZ canonical chain proofs |
 
@@ -148,14 +157,21 @@ The Stellar-Ethereum Bridge is a decentralized, validator-backed bridge enabling
 >
 > Full trustless SSZ-based verification (beacon light client on Soroban) is deferred to future versions.
 
-> **SECURITY NOTE: Stablecoin Depeg**
+> **SECURITY NOTE: Stablecoin Depeg & Wrapped Token Risk**
 >
-> Tier limits ($1K/$50K/$500K) are **risk controls, not value guarantees**. They assume whitelisted stablecoins (USDC/USDT/DAI) maintain approximate 1:1 USD peg. In depeg scenarios:
+> Tier limits ($1K/$50K/$500K) are **risk controls, not value guarantees**. They assume whitelisted Ethereum stablecoins (USDC/USDT/DAI) maintain approximate 1:1 USD peg. In depeg scenarios:
 > - Tier limits may under/over-estimate actual USD risk exposure
 > - Governance may invoke emergency pause to prevent further losses
 > - **Users bear full price risk on locked assets** — the bridge does not compensate for depeg losses
 >
-> This is standard for all bridges handling stablecoins.
+> **Stellar-specific considerations:**
+> - Bridge-minted wrapped tokens (wUSDC, wUSDT, wDAI) are **NOT equivalent** to native Stellar-issued assets
+> - Native USDC on Stellar (issued by Circle) carries only Circle issuer risk; bridge wUSDC carries Circle risk **plus** bridge security risk (validator collusion, smart contract bugs)
+> - USDT is no longer natively issued on Stellar (deprecated by Tether); bridge wUSDT is the only way to access USDT on Stellar, but it depends entirely on the Ethereum ERC-20 USDT backing
+> - DAI does not exist natively on Stellar; bridge wDAI introduces MakerDAO's DAI risk into the Stellar ecosystem
+> - A depeg event on Ethereum (e.g., USDC depegging) will directly impact the value of the corresponding wrapped token on Stellar, even if native Stellar USDC remains stable
+>
+> This is standard for all bridges handling wrapped representations of stablecoins.
 
 > **SECURITY NOTE: Pause Semantics**
 >
@@ -200,7 +216,7 @@ The security of v1 relies on the following explicit assumptions:
 | 2 | At least one honest challenger exists | If no challenger, fraudulent transfers finalize |
 | 3 | Beacon→execution mapping attested honestly | If all attesters lie, ReceiptMismatch proofs fail |
 | 4 | Ethereum finality holds (no 2+ epoch reorg) | If deep reorg, Tier 1/2 may lose funds |
-| 5 | Stablecoins maintain approximate peg | If depeg, tier limits miscalibrated |
+| 5 | Ethereum stablecoins maintain approximate peg | If depeg, tier limits miscalibrated; wrapped tokens on Stellar lose value even if native Stellar USDC unaffected |
 
 These are not weaknesses — they are explicit boundaries of the security model. Future versions will reduce assumptions #3 and #4 via trustless SSZ proofs.
 
@@ -220,7 +236,7 @@ contract StellarBridge {
     uint256 public threshold;
     uint256 public nextNonce;
     
-    // Whitelisted stablecoins only (v1)
+    // Whitelisted Ethereum ERC-20 stablecoins only (v1)
     mapping(address => bool) public supportedTokens;
     
     // Events
@@ -317,7 +333,16 @@ impl EthBridge {
 
 #### 2.1.3 Wrapped Token Contract
 
-The bridge requires a wrapped token contract on Stellar for each supported asset:
+The bridge deploys a wrapped token contract on Stellar for each supported Ethereum asset:
+
+> **IMPORTANT: Wrapped vs Native Tokens on Stellar**
+>
+> These wrapped tokens (wUSDC, wUSDT, wDAI) are **bridge-specific Soroban contracts**, NOT native Stellar-issued assets. In particular:
+> - **wUSDC ≠ native Stellar USDC** (Circle-issued). They are separate tokens with separate risk profiles.
+> - **wUSDT** has no native Stellar equivalent (Tether deprecated Stellar USDT).
+> - **wDAI** has no native Stellar equivalent.
+>
+> Integrators and UI developers MUST clearly label these as wrapped/bridged tokens to avoid user confusion with native Stellar assets.
 
 ```rust
 #[contract]
@@ -356,9 +381,9 @@ Validator Node Components:
 ├── Stellar Watcher  
 │   ├── Monitors Soroban events
 │   └── Tracks transaction finality
-├── TSS Signer
-│   ├── Participates in threshold signing
-│   └── Key share management
+├── ECDSA Signer
+│   ├── Signs transfers with validator's secp256k1 key
+│   └── Key management (NOT key-share — each validator holds full key)
 ├── State DB
 │   ├── Pending transfers
 │   ├── Signed messages
@@ -379,7 +404,7 @@ Independent operators that:
 
 ```
 Security = min(
-    TSS_threshold_security,      // 7-of-10 must be honest
+    Multisig_threshold_security,  // 7-of-10 must be honest
     Economic_security,           // Total stake > potential theft
     Challenge_mechanism,         // At least 1 honest challenger
     Checkpoint_verification      // Periodic full proof audit
@@ -398,8 +423,8 @@ Security = min(
 2. **Time**: Clock skew between validators < 30 seconds
 3. **Ethereum**: PoS finality works as specified (no 51% attacks)
 4. **Stellar**: Soroban contracts execute deterministically
-5. **Cryptography**: ECDSA and Schnorr signatures are secure
-6. **Stablecoins**: Whitelisted stablecoins maintain ~$1 peg (for tier limit accuracy)
+5. **Cryptography**: ECDSA/secp256k1 signatures are secure (the only signature scheme used in this protocol)
+6. **Stablecoins**: Whitelisted Ethereum ERC-20 stablecoins maintain ~$1 peg (for tier limit accuracy). Note: depeg of an Ethereum stablecoin affects bridge wrapped tokens on Stellar independently of any native Stellar stablecoin market
 
 ### 2.4 Threat Model
 
@@ -423,7 +448,8 @@ Security = min(
 - >6 validator collusion
 - Ethereum/Stellar consensus failure
 - Unknown smart contract vulnerabilities
-- Stablecoin depeg events
+- Stablecoin depeg events (Ethereum-side depeg propagates to wrapped tokens on Stellar)
+- User confusion between wrapped bridge tokens and native Stellar assets
 
 ---
 
@@ -492,9 +518,10 @@ async fn verify_canonical_chain(
     let finalized = beacon.get_finalized_checkpoint().await?;
     // Example: GET /eth/v1/beacon/states/finalized/finality_checkpoints
     
-    // Step 2: Verify transfer_slot is at or before finalized epoch
-    let finalized_slot = finalized.epoch * 32;
-    if transfer_slot > finalized_slot {
+    // Step 2: Verify transfer_slot is within finalized epoch
+    // finalized.epoch covers all slots in that epoch: [epoch*32, (epoch+1)*32 - 1]
+    let finalized_epoch_end = (finalized.epoch + 1) * 32 - 1;
+    if transfer_slot > finalized_epoch_end {
         return Ok(false);  // Not yet finalized
     }
     
@@ -541,7 +568,7 @@ This ensures Byzantine tolerance: a minority of malicious validators cannot bloc
 pub enum FinalityTier {
     /// Fast transfers for small amounts
     /// Wait: justified + 8 slots (~1.6 min after justified)
-    /// Max: $1,000 (stablecoin units)
+    /// Max: $1,000 (ERC-20 stablecoin units)
     Fast,
     
     /// Standard transfers  
@@ -561,7 +588,7 @@ pub enum FinalityTier {
 }
 
 impl FinalityTier {
-    /// Determine tier from amount (assumes stablecoin with 6/18 decimals)
+    /// Determine tier from amount (assumes ERC-20 stablecoin with 6/18 decimals)
     /// 
     /// NOTE: Tier selection uses floor-based normalization (integer division).
     /// This means $1000.99 → $1000 → Tier 1, but $1001.00 → $1001 → Tier 2.
@@ -584,44 +611,49 @@ impl FinalityTier {
     ) -> Result<(), FinalityError> {
         match self {
             FinalityTier::Fast => {
-                // Must be at or after justified checkpoint
-                let justified_slot = consensus.justified_checkpoint.epoch * 32;
+                // Transfer must be WITHIN the justified epoch (covered by justification)
+                let justified_epoch_end = (consensus.justified_checkpoint.epoch + 1) * 32 - 1;
                 ensure!(
-                    transfer_slot >= justified_slot,
-                    FinalityError::BeforeJustified
+                    transfer_slot <= justified_epoch_end,
+                    FinalityError::NotYetJustified
                 );
-                // At least 8 slots of confirmations
+                // At least 8 slots of confirmations after the transfer
                 ensure!(
                     consensus.head_slot >= transfer_slot + 8,
                     FinalityError::InsufficientConfirmations
                 );
             },
             FinalityTier::Standard => {
-                let justified_slot = consensus.justified_checkpoint.epoch * 32;
+                // Transfer must be WITHIN the justified epoch
+                let justified_epoch_end = (consensus.justified_checkpoint.epoch + 1) * 32 - 1;
                 ensure!(
-                    transfer_slot >= justified_slot,
-                    FinalityError::BeforeJustified
+                    transfer_slot <= justified_epoch_end,
+                    FinalityError::NotYetJustified
                 );
+                // At least 32 slots (1 full epoch) of confirmations
                 ensure!(
                     consensus.head_slot >= transfer_slot + 32,
                     FinalityError::InsufficientConfirmations
                 );
             },
             FinalityTier::Safe => {
-                let finalized_slot = consensus.finalized_checkpoint.epoch * 32;
+                // Transfer must be WITHIN the finalized epoch
+                let finalized_epoch_end = (consensus.finalized_checkpoint.epoch + 1) * 32 - 1;
                 ensure!(
-                    transfer_slot <= finalized_slot,
+                    transfer_slot <= finalized_epoch_end,
                     FinalityError::NotFinalized
                 );
             },
             FinalityTier::Paranoid => {
-                let finalized_slot = consensus.finalized_checkpoint.epoch * 32;
+                // Transfer must be WITHIN the finalized epoch
+                let finalized_epoch_end = (consensus.finalized_checkpoint.epoch + 1) * 32 - 1;
                 ensure!(
-                    transfer_slot <= finalized_slot,
+                    transfer_slot <= finalized_epoch_end,
                     FinalityError::NotFinalized
                 );
+                // Plus 32 extra slots margin beyond finalized epoch
                 ensure!(
-                    consensus.head_slot >= finalized_slot + 32,
+                    consensus.head_slot >= finalized_epoch_end + 32,
                     FinalityError::InsufficientMargin
                 );
             },
@@ -818,12 +850,14 @@ pub fn compute_transfer_hash(
         message.source_block_root,
     ));
     
-    // EIP-712 digest
-    keccak256(abi_encode(
-        EIP712_PREFIX,  // 0x1901
-        domain_separator,
-        struct_hash,
-    ))
+    // EIP-712 digest: raw byte concatenation (NOT abi_encode!)
+    // digest = keccak256(0x19 || 0x01 || domainSeparator || structHash)
+    let mut data = [0u8; 66];
+    data[0] = 0x19;
+    data[1] = 0x01;
+    data[2..34].copy_from_slice(&domain_separator.to_array());
+    data[34..66].copy_from_slice(&struct_hash.to_array());
+    keccak256(&data)
 }
 
 /// CRITICAL: transfer_id IS the transfer_hash
@@ -846,20 +880,39 @@ pub fn compute_transfer_id(
 
 #### ECDSA with EIP-712 (Both Chains)
 
+**Canonical wire format:** All signatures are encoded as 65-byte compact format: `r (32 bytes) || s (32 bytes) || v (1 byte)`.
+
 ```rust
-pub struct ECDSASignature {
+/// Canonical signature format: 65 bytes = r[0..32] || s[32..64] || v[64]
+/// 
+/// v normalization:
+///   - Wire format stores v as 27 or 28 (Ethereum convention)
+///   - Soroban secp256k1_recover expects recovery_id as 0 or 1
+///   - Conversion: recovery_id = v - 27
+///   - Solidity ecrecover expects v as 27 or 28 (no conversion needed)
+pub type CompactSignature = BytesN<65>;
+
+/// Helper struct for readability (NOT used in wire format or storage)
+pub struct ECDSASignatureFields {
     r: BytesN<32>,
     s: BytesN<32>,
-    v: u8,  // 27 or 28
+    v: u8,  // 27 or 28 (Ethereum convention)
 }
 
 /// Verify EIP-712 signature and recover signer's Ethereum address
 pub fn verify_and_recover_eth_address(
     eip712_digest: BytesN<32>,  // NOT wrapped with personal_sign prefix!
-    signature: &ECDSASignature,
+    signature: &BytesN<65>,     // Compact format: r || s || v
 ) -> Result<[u8; 20], CryptoError> {
+    let v = signature.to_array()[64];
+    // Normalize v: accept both 0/1 and 27/28
+    let recovery_id = if v >= 27 { v - 27 } else { v };
+    assert!(recovery_id <= 1, "Invalid recovery id");
+    
+    let sig_bytes: [u8; 64] = signature.to_array()[..64].try_into()?;
+    
     // Recover uncompressed public key (64 bytes)
-    let public_key = ecrecover(eip712_digest, signature.v, signature.r, signature.s)?;
+    let public_key = secp256k1_recover(eip712_digest, &sig_bytes, recovery_id as u32)?;
     
     // Derive Ethereum address: last 20 bytes of keccak256(pubkey)
     let pubkey_hash = keccak256(&public_key);
@@ -956,12 +1009,12 @@ pub fn encode_stellar_contract(contract_id: [u8; 32]) -> BytesN<32> {
 #### Token ID Encoding
 
 ```rust
-/// Canonical token identifier (v1: only whitelisted stablecoins)
+/// Canonical token identifier (v1: only whitelisted Ethereum stablecoins and their Stellar wrapped representations)
 pub enum TokenId {
     /// ERC-20 token on Ethereum (USDC, USDT, DAI)
     EthERC20 { chain_id: u32, address: [u8; 20] },
     
-    /// Stellar token contract (SEP-41 wrapped token)
+    /// Stellar wrapped token contract (SEP-41 bridge-minted wUSDC/wUSDT/wDAI — NOT native Stellar assets)
     StellarContract { contract_id: [u8; 32] },
 }
 
@@ -1203,7 +1256,7 @@ This is a trust assumption (validators attest correctly), but:
 
 #### Step-by-step:
 
-**Note:** All tier and volume caps are enforced in micro-USD units (6 decimals) for whitelisted stablecoins (USDC/USDT/DAI) using token decimals normalization.
+**Note:** All tier and volume caps are enforced in micro-USD units (6 decimals) for whitelisted Ethereum ERC-20 stablecoins (USDC/USDT/DAI) using token decimals normalization. These caps apply to the Ethereum-side token value; the bridge makes no claims about the market value of wrapped tokens on Stellar.
 
 **1. User locks tokens on Ethereum:**
 ```solidity
@@ -1213,7 +1266,7 @@ function lockTokens(
     bytes32 stellarRecipient,
     uint256 deadline
 ) external payable {
-    // Validate token is whitelisted stablecoin
+    // Validate token is whitelisted ERC-20 stablecoin
     TokenConfig memory tokenConfig = supportedTokens[token];
     require(tokenConfig.enabled, "Token not supported");
     require(amount > 0, "Zero amount");
@@ -1285,7 +1338,7 @@ function cancelLock(uint256 nonce) external {
 **2-5. Validators observe, wait for finality, verify canonical chain:**
 ```rust
 async fn process_eth_lock_event(event: TokensLockedEvent) {
-    // Determine tier based on amount (stablecoin assumption)
+    // Determine tier based on amount (ERC-20 stablecoin assumption)
     let tier = FinalityTier::from_amount(event.amount, event.token_decimals);
     
     // Wait for appropriate finality
@@ -1647,7 +1700,7 @@ impl FeeConfig {
 | Storage Pool | 10% | 0% | 10% |
 | Challenger Reserve | 0% | 5% | 5% |
 
-**Rationale for tail payout:** Validators receive only 50% upfront. The remaining 50% is released after finalization. This creates strong incentive against signing fraudulent transfers (they lose the tail payout + get slashed).
+**Rationale for tail payout:** Validators receive only half of their 60% validator reward upfront (30% of total fee at mint). The remaining half (another 30% of total fee) is released after finalization. This creates strong incentive against signing fraudulent transfers — they lose the 30% tail payout and get slashed.
 
 ### 5.6 Failure Modes & Recovery
 
@@ -1744,7 +1797,7 @@ contract StellarBridge is ReentrancyGuard, EIP712 {
     /// @notice Canonical token ID => Ethereum token address
     mapping(bytes32 => address) public tokenFromCanonicalId;
     
-    /// @notice Supported tokens with decimals (v1: stablecoins only)
+    /// @notice Supported tokens with decimals (v1: Ethereum ERC-20 stablecoins only)
     struct TokenConfig {
         bool enabled;
         uint8 decimals;
@@ -1842,7 +1895,7 @@ contract StellarBridge is ReentrancyGuard, EIP712 {
         bytes32 stellarRecipient,
         uint256 deadline
     ) external payable nonReentrant whenNotSoftPaused {
-        // Validate token is whitelisted stablecoin
+        // Validate token is whitelisted ERC-20 stablecoin
         TokenConfig memory tokenConfig = supportedTokens[token];
         require(tokenConfig.enabled, "Token not supported");
         require(amount > 0, "Zero amount");
@@ -2014,6 +2067,9 @@ contract StellarBridge is ReentrancyGuard, EIP712 {
     }
     
     /// @notice Verify threshold signatures against EIP-712 digest
+    /// @dev Duplicate detection uses O(n²) linear scan over `seen` array.
+    ///      This is acceptable because n ≤ threshold (7-10 in v1). A mapping-based
+    ///      approach would cost more gas for such small n due to SSTORE overhead.
     function _verifyEIP712Signatures(
         bytes32 digest,
         bytes[] calldata signatures
@@ -2120,7 +2176,7 @@ contract StellarBridge is ReentrancyGuard, EIP712 {
     /// @param decimals Token decimals (6 for USDC/USDT, 18 for DAI)
     /// @return microUSD Amount in micro-USD (1 USD = 1_000_000 microUSD)
     function _normalizeToMicroUSD(uint256 amount, uint8 decimals) internal pure returns (uint256) {
-        // For stablecoins: 1 token = $1
+        // For ERC-20 stablecoins: 1 token = $1
         // Convert to 6 decimal precision (micro-USD)
         if (decimals >= 6) {
             return amount / (10 ** (decimals - 6));
@@ -2128,6 +2184,25 @@ contract StellarBridge is ReentrancyGuard, EIP712 {
             return amount * (10 ** (6 - decimals));
         }
     }
+    
+    /// Normalization examples (for QA/audit reference):
+    ///
+    /// USDC (6 decimals): 1000.999999 USDC = 1000999999 raw
+    ///   → 1000999999 / 10^(6-6) = 1000999999 microUSD = $1000.999999 → Tier 1
+    ///
+    /// USDC (6 decimals): 1001.000000 USDC = 1001000000 raw
+    ///   → 1001000000 microUSD = $1001.000000 → Tier 2
+    ///
+    /// DAI (18 decimals): 1000.99 DAI = 1000990000000000000000 raw
+    ///   → 1000990000000000000000 / 10^(18-6) = 1000990000 microUSD = $1000.99 → Tier 1
+    ///
+    /// DAI (18 decimals): 1001.00 DAI = 1001000000000000000000 raw
+    ///   → 1001000000000000000000 / 10^12 = 1001000000 microUSD = $1001.00 → Tier 2
+    ///
+    /// IMPORTANT: For DAI, integer division truncates sub-microUSD amounts.
+    /// 999.9999999999999 DAI (18 9s) = 999999999999999999999 raw
+    ///   → 999999999999999999999 / 10^12 = 999999999 microUSD = $999.999999 → Tier 1
+    /// This is floor-based normalization as documented in §3.2.
     
     /// @notice Get tier from micro-USD amount
     /// @param microUSD Amount in micro-USD (1 USD = 1_000_000)
@@ -2189,9 +2264,8 @@ pub struct ValidatorInfo {
 #[derive(Clone, PartialEq)]
 pub enum TransferStatus {
     Pending,
-    Challenged,
-    Reverted,
-    Finalized,
+    Reverted,   // Terminal: challenge succeeded (atomic from Pending)
+    Finalized,  // Terminal: challenge window passed
 }
 
 #[contracttype]
@@ -2329,7 +2403,7 @@ pub struct TransferDomain {
 pub struct ReplayProtection {
     pub window_base: u64,
     pub bitmap: BytesN<256>,
-    pub last_nonce: u64,
+    pub last_nonce: u64,  // Monotonic: max nonce ever seen (never decreases)
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -2462,7 +2536,7 @@ impl EthBridge {
         env.storage().temporary().set(&(PENDING, transfer_id.clone()), &pending);
         env.storage().temporary().extend_ttl(&(PENDING, transfer_id.clone()), ttl, ttl);
         
-        // Distribute upfront fees (50%)
+        // Distribute upfront fees (65%: 30% validators + 25% relayer + 10% storage)
         Self::distribute_fees_upfront(&env, &proof, &config)?;
         
         env.events().publish(
@@ -2588,7 +2662,7 @@ impl EthBridge {
         
         pending.status = TransferStatus::Finalized;
         
-        // Distribute tail fees (remaining 50%)
+        // Distribute tail fees (remaining 35%: 30% validators + 5% challenger reserve)
         Self::distribute_fees_tail(&env, &pending)?;
         
         // Archive
@@ -2633,7 +2707,9 @@ impl EthBridge {
         
         for sig in signatures.iter() {
             // Recover public key from EIP-712 digest
-            let recovery_id = sig.to_array()[64];
+            // Wire format: r[0..32] || s[32..64] || v[64] where v = 27 or 28
+            let v = sig.to_array()[64];
+            let recovery_id = if v >= 27 { v - 27 } else { v };
             let sig_bytes: [u8; 64] = sig.to_array()[..64].try_into().unwrap();
             
             let pubkey = env.crypto().secp256k1_recover(
@@ -2710,7 +2786,7 @@ impl EthBridge {
             let mut new_bitmap = bitmap_arr;
             new_bitmap[byte_index] |= 1 << bit_offset;
             replay.bitmap = BytesN::from_array(env, &new_bitmap);
-            replay.last_nonce = nonce;
+            replay.last_nonce = nonce.max(replay.last_nonce);  // Monotonic: never decrease
             
             env.storage().persistent().set(&key, &replay);
             return Ok(());
@@ -2736,7 +2812,7 @@ impl EthBridge {
         let mut bitmap_arr = [0u8; 256];
         bitmap_arr[byte_index] |= 1 << bit_offset;
         replay.bitmap = BytesN::from_array(env, &bitmap_arr);
-        replay.last_nonce = nonce;
+        replay.last_nonce = nonce.max(replay.last_nonce);  // Monotonic: never decrease
         
         env.storage().persistent().set(&key, &replay);
         Ok(())
@@ -2877,7 +2953,9 @@ impl EthBridge {
         message_hash: &BytesN<32>,
         signature: &BytesN<65>,
     ) -> Result<BytesN<20>, Error> {
-        let recovery_id = signature.to_array()[64];
+        // Wire format: v = 27 or 28; Soroban expects recovery_id = 0 or 1
+        let v = signature.to_array()[64];
+        let recovery_id = if v >= 27 { v - 27 } else { v };
         let sig_bytes: [u8; 64] = signature.to_array()[..64].try_into().unwrap();
         
         let pubkey = env.crypto().secp256k1_recover(
@@ -2894,21 +2972,25 @@ impl EthBridge {
     }
     
     /// Parse receipts_root from RLP-encoded execution block header
+    /// 
+    /// ⚠️ MUST IMPLEMENT BEFORE PRODUCTION — current placeholder panics (fail-closed).
+    /// This is intentional: returning a dummy root (e.g., zeros) would make fraud proofs trivially pass/fail.
     fn parse_receipts_root_from_header(header_rlp: &Vec<u8>) -> Result<BytesN<32>, Error> {
         // Execution block header structure (post-London):
         // [parentHash, uncleHash, coinbase, stateRoot, txRoot, receiptsRoot, ...]
         // receiptsRoot is at index 5
         // 
-        // For MVP: simple RLP parsing
-        // Production: use proper RLP library
+        // Production: use proper RLP library to decode list and extract field[5]
         
-        // Placeholder - actual implementation parses RLP list
-        Ok(BytesN::from_array(&[0u8; 32]))
+        panic!("parse_receipts_root_from_header: NOT IMPLEMENTED — security-critical")
     }
     
     /// Verify receipt inclusion using Merkle Patricia Trie proof
     /// 
     /// NORMATIVE: Uses proper MPT format (Vec<Bytes> nodes, not Vec<BytesN<32>>)
+    /// 
+    /// ⚠️ MUST IMPLEMENT BEFORE PRODUCTION — current placeholder panics (fail-closed).
+    /// Accepting all proofs would allow any challenger to revert any transfer with a fake proof.
     fn verify_receipt_mpt_proof(
         env: &Env,
         mpt_nodes: &Vec<Bytes>,     // RLP-encoded trie nodes
@@ -2925,35 +3007,38 @@ impl EthBridge {
         // 3. Final leaf value must equal receipt_rlp
         //
         // Implementation: use an MPT library (e.g., eth-trie-rs)
-        Ok(())
+        panic!("verify_receipt_mpt_proof: NOT IMPLEMENTED — security-critical")
     }
     
+    /// ⚠️ MUST IMPLEMENT — current placeholder panics (fail-closed)
     fn verify_receipt_mismatch(
         env: &Env,
         message: &TransferMessage,
         receipt_rlp: &Bytes,
     ) -> Result<(), Error> {
-        // Parse receipt, find bridge event, compare fields
-        // At least one field must differ: amount, recipient, token, or nonce
-        Ok(())
+        // SECURITY: This check is the *core* of ReceiptMismatch fraud proof.
+        // If it is not implemented, the contract MUST NOT accept the fraud proof path.
+        panic!("verify_receipt_mismatch: NOT IMPLEMENTED — security-critical")
     }
     
     fn slash_validators(env: &Env, proof: &FraudProof) -> Result<(), Error> {
-        Ok(())
+        // SECURITY/ECON: Slashing is required for the incentive model to be sound.
+        panic!("slash_validators: NOT IMPLEMENTED — economics/security-critical")
     }
     
     fn reward_challenger(env: &Env, challenger: &Address) -> Result<(), Error> {
-        Ok(())
+        // ECON: Rewarding challengers is required to make challenges economically viable.
+        panic!("reward_challenger: NOT IMPLEMENTED — economics/security-critical")
     }
     
     fn distribute_fees_upfront(env: &Env, proof: &TransferProof, config: &BridgeConfig) -> Result<(), Error> {
-        // 50% now: 30% to validators who signed, 25% to relayer (first delivery), 10% to storage
-        Ok(())
+        // ECON: Fee distribution affects balances; placeholder MUST NOT silently succeed.
+        panic!("distribute_fees_upfront: NOT IMPLEMENTED — economics/security-critical")
     }
     
     fn distribute_fees_tail(env: &Env, pending: &PendingTransfer) -> Result<(), Error> {
-        // Remaining 50%: 30% to validators, 5% to challenger reserve
-        Ok(())
+        // ECON: Tail payout (35%) = 30% validators + 5% challenger reserve; placeholder MUST NOT silently succeed.
+        panic!("distribute_fees_tail: NOT IMPLEMENTED — economics/security-critical")
     }
     
     fn archive_finalized(env: &Env, transfer_id: &BytesN<32>, pending: &PendingTransfer) -> Result<(), Error> {
@@ -2964,30 +3049,35 @@ impl EthBridge {
     /// Soroban EIP-712 Domain Separator
     /// 
     /// The domain separator is computed at deployment and stored in instance storage.
-    /// It uses Stellar-specific fields for chain identification:
+    /// It uses the same EIP-712 structure as Ethereum, with Stellar's u32 network ID
+    /// (0x53544C52 = "STLR") cast to u256 for the chainId field:
     /// 
     /// ```
     /// domain_separator = keccak256(
     ///     EIP712_DOMAIN_TYPEHASH,
     ///     keccak256("StellarEthBridge"),        // name
     ///     keccak256("1"),                        // version
-    ///     stellar_network_passphrase_hash,       // instead of chainId
+    ///     uint256(STELLAR_MAINNET_ID),           // chainId = 0x53544C52 as u256
     ///     bridge_contract_id                     // verifyingContract equivalent
     /// )
     /// ```
     /// 
-    /// stellar_network_passphrase_hash = keccak256("Public Global Stellar Network ; September 2015")
-    /// for mainnet, or corresponding passphrase for testnet.
+    /// NOTE: The Stellar network passphrase is NOT used here. chainId is the u32 network
+    /// enum defined in Appendix D (§19), zero-extended to u256 for EIP-712 compatibility.
+    /// See §4.3 compute_domain_separator() for the canonical implementation.
     fn get_domain_separator(env: &Env) -> BytesN<32> {
         // Loaded from instance storage (set during initialize())
+        // MUST fail if not set — accepting zero domain would allow cross-domain replay
         env.storage().instance()
             .get(&symbol_short!("domain"))
-            .unwrap_or(BytesN::from_array(env, &[0u8; 32]))
+            .unwrap_or_else(|| panic!("domain separator not initialized"))
     }
     
+    /// MUST IMPLEMENT BEFORE PRODUCTION — placeholder panics (fail-closed).
+    /// Real implementation: keccak256(TRANSFER_TYPEHASH || abi_encode(message fields))
+    /// See §4.3 compute_transfer_hash() for the canonical field ordering.
     fn hash_transfer_struct(env: &Env, message: &TransferMessage) -> BytesN<32> {
-        // keccak256(TRANSFER_TYPEHASH || encoded_fields)
-        BytesN::from_array(env, &[0u8; 32])  // Placeholder
+        panic!("hash_transfer_struct: NOT IMPLEMENTED — see §4.3")
     }
 }
 
@@ -3079,20 +3169,13 @@ Soroban Storage Layout:
 │    LOCKED    │────────►│   PENDING    │────────►│  FINALIZED   │
 │   (source)   │         │    (dest)    │         │    (dest)    │
 └──────────────┘         └──────────────┘         └──────────────┘
-       │                        │                        ▲
-       │                        │                        │
-       │                        │  finalize_pending()    │
-       │                        │  OR TTL expired        │
-       │                        │  (implicit finalize)   │
-       │                        │                        │
-       │                        │                        │
-       │                        ▼                        │
-       │                 ┌──────────────┐                │
-       │                 │  CHALLENGED  │────────────────┘
-       │                 │    (dest)    │     (challenge failed)
-       │                 └──────────────┘
        │                        │
-       │                        │ (challenge succeeded)
+       │                        │  finalize_pending()
+       │                        │  OR TTL expired
+       │                        │  (implicit finalize)
+       │                        │
+       │                        │  challenge_transfer()
+       │                        │  (atomic: verify → burn → slash → revert)
        │                        ▼
        │                 ┌──────────────┐
        │                 │   REVERTED   │
@@ -3112,16 +3195,12 @@ Soroban Storage Layout:
 
 ```rust
 impl TransferStatus {
-    /// Valid transitions
+    /// Valid transitions (atomic challenge model — no persistent CHALLENGED state)
     pub fn can_transition_to(&self, new_status: &TransferStatus) -> bool {
         match (self, new_status) {
-            // Pending can go to Challenged, Finalized, or back to Locked (timeout)
-            (TransferStatus::Pending, TransferStatus::Challenged) => true,
+            // Pending can go to Reverted (atomic challenge) or Finalized
+            (TransferStatus::Pending, TransferStatus::Reverted) => true,
             (TransferStatus::Pending, TransferStatus::Finalized) => true,
-            
-            // Challenged can go to Reverted or Finalized
-            (TransferStatus::Challenged, TransferStatus::Reverted) => true,
-            (TransferStatus::Challenged, TransferStatus::Finalized) => true,
             
             // Terminal states
             (TransferStatus::Finalized, _) => false,
@@ -3208,9 +3287,9 @@ This invariant prevents the race condition between `cancelLock()` and `releaseTo
 | LOCKED | - | cancelLock() | deadline passed, not processed | Refund tokens to sender |
 | PENDING | FINALIZED | finalize_pending() | challenge_deadline passed | Archive, distribute tail fees |
 | PENDING | FINALIZED | (implicit) | TTL expired after grace | Considered finalized |
-| PENDING | CHALLENGED | challenge_transfer() | valid fraud proof, within window | Mark as challenged |
-| CHALLENGED | REVERTED | fraud confirmed | proof verified | Burn tokens, slash validators |
-| CHALLENGED | FINALIZED | challenge failed | proof invalid | Continue to finalization |
+| PENDING | REVERTED | challenge_transfer() | valid fraud proof, within window | Burn tokens, slash validators, reward challenger (atomic) |
+
+**Note on CHALLENGED state:** The challenge flow is **atomic** — there is no persistent CHALLENGED state. If `challenge_transfer()` succeeds (fraud proof valid), the transfer transitions directly PENDING → REVERTED in a single transaction. If the fraud proof is invalid, the transaction reverts and the transfer remains PENDING. This design avoids complexity of a two-phase challenge/resolve flow. See §8.1 for the implementation.
 
 ### 7.5 Forbidden Transitions
 
@@ -3569,12 +3648,12 @@ This is unambiguous fraud — a finalized beacon block has exactly one execution
 ```
 Per-transfer fee distribution (with tail payout):
 
-UPFRONT (at mint):
+UPFRONT (at mint) — 65% of total fee:
 ├── Validators: 30% (split among signers)
 ├── Relayer: 25% (first delivery)
 └── Storage Pool: 10%
 
-AFTER FINALIZATION (tail payout):
+AFTER FINALIZATION (tail payout) — 35% of total fee:
 ├── Validators: 30% (split among signers)
 └── Challenger Reserve: 5%
 
@@ -3662,7 +3741,7 @@ pub struct FeeConfig {
     max_fee: u128,
 }
 
-// Default configuration (v1: stablecoins)
+// Default configuration (v1: Ethereum ERC-20 stablecoins → Stellar wrapped tokens)
 const DEFAULT_FEE_CONFIG: FeeConfig = FeeConfig {
     min_fee: 10_000_000_000_000_000,  // 0.01 ETH
     fee_bps: 10,                       // 0.1%
@@ -3815,7 +3894,7 @@ pub struct TransferDomain {
 pub struct ReplayProtection {
     window_base: u64,
     bitmap: BytesN<256>,  // 2048 nonces
-    last_nonce: u64,
+    last_nonce: u64,      // Monotonic: max nonce ever seen (never decreases)
 }
 
 impl ReplayProtection {
@@ -3865,7 +3944,7 @@ pub fn save_pending_transfer(
 
 /// Implicit finalization after TTL expiry
 /// If pending storage entry expired after grace period,
-/// transfer is considered finalized (cannot be challenged)
+/// transfer is considered finalized (challenge window has passed)
 pub fn get_transfer_status(
     env: &Env,
     transfer_id: BytesN<32>,
@@ -3894,7 +3973,7 @@ pub fn get_transfer_status(
 
 **EXPLICIT RULE: Pending TTL Expiry Without Finalize**
 
-If a `PendingTransfer` reaches its TTL without being explicitly finalized or challenged:
+If a `PendingTransfer` reaches its TTL without being explicitly finalized or successfully challenged (reverted):
 
 | Condition | Outcome |
 |-----------|---------|
@@ -3997,14 +4076,14 @@ pub fn sweep_finalized(env: Env) -> Result<u32, Error> {
     for entry in queue.iter() {
         if entry.challenge_deadline <= grace_end {
             // Challenge window + grace expired - finalize
-            // Check if explicitly finalized or challenged
+            // Check if explicitly finalized or reverted (via challenge)
             if let Some(pending) = env.storage().temporary().get(&(PENDING, entry.transfer_id.clone())) {
                 if pending.status == TransferStatus::Pending {
                     // Implicitly finalized
                     to_add_to_accumulator.push_back(entry.transfer_id.clone());
                     swept += 1;
                 }
-                // If challenged/reverted/finalized - already handled
+                // If reverted/finalized - already handled
             } else {
                 // Storage expired - implicitly finalized
                 to_add_to_accumulator.push_back(entry.transfer_id.clone());
@@ -4236,7 +4315,7 @@ pub fn prune_old_checkpoints(env: &Env, keep_last_n: u32) -> Result<(), Error> {
 | 3 (Safe) | $500,000 | ~15 min | Large transfers |
 | 4 (Paranoid) | Unlimited | ~20 min | Institutional |
 
-**Note:** USD amounts assume stablecoin (USDC/USDT/DAI) at 1:1 peg. Limits are enforced in token units matching USD value.
+**Note:** USD amounts assume Ethereum ERC-20 stablecoin (USDC/USDT/DAI) at 1:1 peg. Limits are enforced in token units matching USD value. Wrapped tokens on Stellar may trade at a discount/premium to their Ethereum counterparts depending on bridge liquidity and demand.
 
 ### 12.2 Daily/Hourly Caps
 
@@ -4608,6 +4687,9 @@ pub const ETH_CHAIN_ID: u32 = 1;
 pub const ETH_BLOCK_TIME: u64 = 12;
 pub const ETH_EPOCH_SLOTS: u64 = 32;
 
+// NOTE: STELLAR_NETWORK_PASSPHRASE is used solely for Stellar SDK/RPC network identification
+// and transaction signing context. It does NOT participate in EIP-712 domain encoding and is
+// NOT hashed into the u32 network ID used in TransferMessage.sourceChainId/destChainId.
 pub const STELLAR_NETWORK_PASSPHRASE: &str = "Public Global Stellar Network ; September 2015";
 pub const STELLAR_LEDGER_TIME: u64 = 5;
 ```
@@ -4632,11 +4714,11 @@ pub const MIN_STAKE: i128 = 100_000_0000000;  // 100,000 XLM
 pub const SECURITY_MULTIPLIER: u32 = 150;     // 1.5x
 pub const UNSTAKING_PERIOD: u32 = 30 * 24 * 60 * 60 / 5;
 
-// Supported tokens (v1: stablecoins only)
+// Supported tokens (v1: Ethereum ERC-20 stablecoins → Stellar wrapped tokens)
 pub const SUPPORTED_TOKENS: &[&str] = &[
-    "USDC",  // 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48
-    "USDT",  // 0xdAC17F958D2ee523a2206206994597C13D831ec7
-    "DAI",   // 0x6B175474E89094C44Da98b954EedeAC495271d0F
+    "USDC",  // 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 → wUSDC on Stellar
+    "USDT",  // 0xdAC17F958D2ee523a2206206994597C13D831ec7 → wUSDT on Stellar
+    "DAI",   // 0x6B175474E89094C44Da98b954EedeAC495271d0F → wDAI on Stellar
 ];
 ```
 
@@ -4709,7 +4791,7 @@ Phase 4: Launch (Weeks 13-16)
 
 ## Deployment
 - [ ] Deploy contracts
-- [ ] Initialize with whitelisted stablecoins only
+- [ ] Initialize with whitelisted ERC-20 stablecoins only (USDC, USDT, DAI) and deploy corresponding Soroban wrapped token contracts (wUSDC, wUSDT, wDAI)
 - [ ] Configure parameters
 - [ ] Initialize validator set
 - [ ] Verify security formula: total_stake >= daily_cap * 1.5
@@ -4794,11 +4876,23 @@ SignedBlockLink {
 
 ### Appendix D: Supported Tokens (v1)
 
+**Ethereum Side (source assets — ERC-20):**
+
 | Token | Ethereum Address | Decimals |
 |-------|------------------|----------|
 | USDC | 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 | 6 |
 | USDT | 0xdAC17F958D2ee523a2206206994597C13D831ec7 | 6 |
 | DAI | 0x6B175474E89094C44Da98b954EedeAC495271d0F | 18 |
+
+**Stellar Side (bridge-minted wrapped tokens — Soroban contracts):**
+
+| Wrapped Token | Backing Asset | Native Stellar Equivalent | Notes |
+|---------------|---------------|---------------------------|-------|
+| wUSDC | ERC-20 USDC | Yes — Circle-issued native USDC exists on Stellar | wUSDC ≠ native USDC; different issuer, different risk profile |
+| wUSDT | ERC-20 USDT | No — Tether deprecated native Stellar USDT | wUSDT is the only USDT representation on Stellar |
+| wDAI | ERC-20 DAI | No — DAI has never existed natively on Stellar | wDAI introduces MakerDAO exposure to Stellar ecosystem |
+
+**Risk note:** Wrapped tokens carry **dual risk**: (1) underlying ERC-20 asset risk (issuer, depeg, blacklisting) and (2) bridge risk (validator security, smart contract bugs). Native Stellar USDC does not carry bridge risk.
 
 **Note:** All addresses MUST be checksummed and validated in CI; spec values are normative for deployment.
 
@@ -4811,7 +4905,7 @@ SignedBlockLink {
 | Stellar Mainnet | 1398362706 | 0x53544C52 | "STLR" as u32 |
 | Stellar Testnet | 1413829460 | 0x54455354 | "TEST" as u32 |
 
-**IMPORTANT:** Network IDs are simple u32 enum values, NOT passphrase hashes. This avoids bytes32 vs u32 type confusion in EIP-712 encoding while maintaining unique identification.
+**IMPORTANT:** Network IDs are simple u32 enum values, NOT passphrase hashes. This avoids bytes32 vs u32 type confusion in EIP-712 encoding while maintaining unique identification. The Stellar network passphrase (`"Public Global Stellar Network ; September 2015"`) is used only for Stellar SDK/RPC network selection and Stellar transaction signing — it does not participate in the EIP-712 domain separator or `chainId` fields of bridge messages.
 
 ### Appendix E: Formal Invariants Summary
 
